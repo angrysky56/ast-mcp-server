@@ -15,6 +15,7 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, cast
 
+import httpx
 from mcp.server.fastmcp import FastMCP
 
 from ast_mcp_server.neo4j_tools import sync_file_to_graph
@@ -107,6 +108,88 @@ register_resources(mcp)
 # LRU cache for incremental parsing
 MAX_AST_CACHE_SIZE = int(os.environ.get("AST_CACHE_SIZE", "100"))
 
+IGNORED_DIRS = frozenset(
+    {
+        ".git",
+        "node_modules",
+        "venv",
+        ".venv",
+        "__pycache__",
+        ".ipynb_checkpoints",
+        "analyzed_projects",
+        "dist",
+        ".vscode",
+        ".mypy_cache",
+        ".env",
+        "build",
+        "vendor",
+        "site-packages",
+        "target",
+        "bazel-bin",
+        "bazel-out",
+        ".gradle",
+        "gradle",
+        "maven",
+        "out",
+        "public",
+        "static",
+        ".idea",
+        ".pytest_cache",
+        ".trunk",
+        ".next",
+        ".svelte-kit",
+        "logs",
+        "tmp",
+        "html",
+        "man",
+    }
+)
+
+IGNORED_FILE_PATTERNS = (
+    ".DS_Store",
+    "Thumbs.db",
+    "*.log",
+    "*.tmp",
+    "*~",
+    ".#*",
+    ".env",
+    "*.pt",
+    "*.bak",
+    "*.swp",
+    "*.orig",
+    "*.pyc",
+    "*.class",
+    "*.o",
+    "*.obj",
+    "*.exe",
+    "*.dll",
+    "*.so",
+    "*.dylib",
+    "*.onnx",
+    "*.pkl",
+    "*.bin",
+    "*.zip",
+    "*.tar.gz",
+    "*.rar",
+    "*.7z",
+    "*.jar",
+    "*.war",
+    "*.wasm",
+    "*.jpg",
+    "*.jpeg",
+    "*.png",
+    "*.gif",
+    "*.bmp",
+    "*.svg",
+    "*.mp3",
+    "*.wav",
+    "*.ogg",
+    "*.flac",
+    "*.mp4",
+    "*.avi",
+    "*.mov",
+)
+
 
 class LRUCache(OrderedDict[str, Dict[str, Any]]):
     """LRU cache with maximum size limit."""
@@ -149,11 +232,19 @@ def cached_parse_to_ast(
     if not language:
         language = detect_language(code or "", filename)
 
-    # Use filename as cache key component if code is None (lazy hash)
-    # But parse requires content. tools.parse_code_to_ast handles reading,
-    # so we should probably read here if we want a content hash.
-    # For now, let's defer reading to the tool but use filename in hash if code is missing.
-    content_key = code if code else (filename if filename else "")
+    # Include file mtime/size when reading from disk so edits invalidate the cache.
+    if code:
+        content_key = code
+    elif filename:
+        try:
+            resolved = resolve_allowed_path(filename)
+            st = resolved.stat()
+            content_key = f"{resolved}:{st.st_mtime_ns}:{st.st_size}"
+        except (OSError, PathNotAllowedError):
+            # Let parse_code_to_ast produce the standard error response.
+            return parse_code_to_ast(code, language, filename)
+    else:
+        content_key = ""
 
     cache_key = hashlib.md5(
         f"{content_key}:{language}".encode(), usedforsecurity=False
@@ -205,20 +296,28 @@ def analyze_source_file(
     analysis_data = analyze_code_structure(code, language, filename)
 
     output_manager: AnalysisOutputManager = get_output_manager()
-    result = output_manager.save_analysis(
-        project_name=project_name,
-        ast_data=ast_data,
-        asg_data=asg_data,
-        structure_data=analysis_data,
-        output_path=safe_output,
-        source_filename=filename,
-    )
+    try:
+        result = output_manager.save_analysis(
+            project_name=project_name,
+            ast_data=ast_data,
+            asg_data=asg_data,
+            structure_data=analysis_data,
+            output_path=safe_output,
+            source_filename=filename,
+            extra_roots=[ANALYZED_PROJECTS_DIR],
+        )
+    except PathNotAllowedError as e:
+        return {"error": f"Cannot write analysis output: {e}"}
 
     ai_summary = None
     if include_summary:
         try:
             llm = get_server_llm()
-            structure_data = analysis_data.get("structure")
+            structure_data = (
+                analysis_data.get("structure", analysis_data)
+                if isinstance(analysis_data, dict) and "error" not in analysis_data
+                else None
+            )
             # func_count, class_count, import_count replaced by detailed lists below
 
             # Ensure we have code for preview
@@ -267,7 +366,7 @@ Metadata:
 - File: {filename if filename else 'unknown'}
 - Language: {ast_data.get("language", "unknown")}
 - Classes: {", ".join(class_names) if class_names else "None"}
-- Functions: {", ".join(func_names[:50])} {'...' if len(func_names)>50 else ''}
+- Functions: {", ".join(func_names[:50])} {'...' if len(func_names) > 50 else ''}
 - Relationships detected: {rel_summary if rel_summary else "None detected"}
 
 Code Content:
@@ -282,14 +381,23 @@ Instructions:
 
             ai_summary = llm.chat_sync(prompt, max_tokens=1000)
 
-            summary_path = Path(result["folder"]) / "summary.txt"
-            summary_path.write_text(ai_summary)
+            output_manager.save_summary(
+                Path(result["folder"]),
+                ai_summary,
+                extra_roots=[ANALYZED_PROJECTS_DIR],
+            )
             result["files_created"].append("summary.txt")
-        except (RuntimeError, ValueError, TypeError, KeyError) as e:
+        except (
+            RuntimeError,
+            ValueError,
+            TypeError,
+            KeyError,
+            OSError,
+            httpx.HTTPError,
+        ) as e:
             ai_summary = f"(Summary unavailable: {e})"
             if "401" in str(e) or "Unauthorized" in str(e):
-                # Propagate auth error to caller if possible, or just keep it in summary
-                # For now, let's just make the error message recognizable
+                # Propagate auth error to caller so analyze_project can trip its kill switch
                 ai_summary = f"AUTH_ERROR: {e}"
 
     response: Dict[str, Any] = {
@@ -383,95 +491,11 @@ def analyze_project(
     # Walk directory
     for root, dirs, files in os.walk(project_path):
         # Skip ignores
-        dirs[:] = [
-            d
-            for d in dirs
-            if d
-            not in [
-                ".git",
-                "node_modules",
-                "venv",
-                "__pycache__",
-                ".ipynb_checkpoints",
-                "analyzed_projects",
-                "dist",
-                ".vscode",
-                ".mypy_cache",
-                ".env",
-                "build",
-                "vendor",
-                "site-packages",
-                "target",
-                "bazel-bin",
-                "bazel-out",
-                ".gradle",
-                "gradle",
-                "maven",
-                "out",
-                "public",
-                "static",
-                ".idea",
-                ".pytest_cache",
-                ".trunk",
-                ".next",
-                ".svelte-kit",
-                "logs",
-                "tmp",
-                "docs/_build",
-                "html",
-                "man",
-            ]
-        ]
+        dirs[:] = [d for d in dirs if d not in IGNORED_DIRS]
 
         for file in files:
-            # Define common ignored file patterns
-            ignored_file_patterns = [
-                ".DS_Store",
-                "Thumbs.db",
-                "*.log",
-                "*.tmp",
-                "*~",
-                ".#*",
-                ".env",
-                "*.pt",
-                "*.bak",
-                "*.swp",
-                "*.orig",
-                "*.pyc",
-                "*.class",
-                "*.o",
-                "*.obj",
-                "*.exe",
-                "*.dll",
-                "*.so",
-                "*.dylib",
-                "*.onnx",
-                "*.pkl",
-                "*.bin",
-                "*.zip",
-                "*.tar.gz",
-                "*.rar",
-                "*.7z",
-                "*.jar",
-                "*.war",
-                "*.wasm",
-                "*.jpg",
-                "*.jpeg",
-                "*.png",
-                "*.gif",
-                "*.bmp",
-                "*.svg",
-                "*.mp3",
-                "*.wav",
-                "*.ogg",
-                "*.flac",
-                "*.mp4",
-                "*.avi",
-                "*.mov",
-            ]
-
             # Skip ignored files
-            if any(fnmatch.fnmatch(file, pattern) for pattern in ignored_file_patterns):
+            if any(fnmatch.fnmatch(file, pattern) for pattern in IGNORED_FILE_PATTERNS):
                 continue
 
             ext = os.path.splitext(file)[1]

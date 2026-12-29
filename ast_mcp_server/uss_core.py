@@ -199,8 +199,11 @@ class UniversalGraph:
             new_path = current_path + [node]
 
             # Find outgoing edges of specified types
-            outgoing = [e for e in self._edge_index.get(node_id, [])
-                       if e.source == node_id and e.type in edge_types]
+            outgoing = [
+                e
+                for e in self._edge_index.get(node_id, [])
+                if e.source == node_id and e.type in edge_types
+            ]
 
             if not outgoing:
                 # End of path
@@ -251,13 +254,13 @@ class UniversalGraph:
 
     def save_json(self, path: str) -> None:
         """Save graph to JSON file."""
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8") as f:
             json.dump(self.to_dict(), f, indent=2)
 
     @classmethod
     def load_json(cls, path: str) -> "UniversalGraph":
         """Load graph from JSON file."""
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             return cls.from_dict(json.load(f))
 
 

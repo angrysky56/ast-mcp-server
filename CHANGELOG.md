@@ -11,11 +11,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Path allow-list for every tool that reads or writes files (GitHub issue #2,
   CWE-22). New `ast_mcp_server/path_guard.py`; folders are set with
   `AST_MCP_ALLOWED_ROOTS` and default to the server's working directory.
-- Credential-looking files (`.env`, keys, `.ssh` ...) are refused even inside
-  allowed folders.
+- Credential-looking files (`.env`, keys, `.ssh`, `.docker`, `*.p12`, `*.pfx`,
+  `.htpasswd` ...) are refused case-insensitively even inside allowed folders.
 - `output_folder` for `analyze_source_file` must be inside the allow-list or
   `analyzed_projects/`.
-- Cache keys in resource URIs can no longer point outside the cache folder.
+- Symlink-safe, realpath-contained UTF-8 writes (`safe_write_text` with
+  `O_NOFOLLOW`), sanitized `source_filename` subfolders, and NUL-byte stripping
+  / size capping (`MAX_SUMMARY_CHARS`) for `summary.txt` and JSON reports.
+- Cache directory is now user-private on POSIX (with `AST_MCP_CACHE_DIR`
+  override), rejects symlinks on read/write, uses UTF-8, and sanitizes both
+  `code_hash` and `resource_type` in cache file paths.
+- Read-only Cypher validation and read transactions enforced by default in
+  `query_neo4j_graph` and always for LLM-generated queries in `USSAgent`.
+- Prevented CLI flag injection in `ast-grep` invocations by using
+  `ast-grep run --option=value -- <file>` and unique temp files.
+
+### Fixed
+- Fixed `analyze_source_file` reading `analysis_data.get("structure")` (always
+  `None`) so LLM summary prompts now include detected functions and classes.
+- Caught `httpx.HTTPError` and `OSError` in `analyze_source_file` so LLM
+  401/network/write failures return structured error summaries and trigger the
+  `AUTH_ERROR` kill switch instead of crashing.
+- Fixed stale AST cache entries by incorporating resolved file `mtime_ns` and
+  `size` into the cache key.
+- Fixed `store_asg` cross-file `ASGNode` ID collisions by namespacing IDs with
+  `asg_id`.
+- Added TSX parser registration, generic complexity metrics across all
+  languages, Go structure analysis, and `include_tree=True` in incremental
+  parsing.
+- Fixed `USS_VECTOR_STORE_PATH` lookup, UTF-8 file I/O in `uss_core`,
+  `build_parsers.py` output path, `cli.py` `build_parsers` command,
+  `pyproject.toml` entry point/sdist/mypy target, `__init__.py` version, and
+  `dev_server.sh` path.
+- Resolved all mypy errors and converted legacy script tests so `pytest`
+  collects and passes cleanly.
 
 ## [0.2.0] - 2025-06-06
 

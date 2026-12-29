@@ -10,23 +10,51 @@ import json
 import os
 import sys
 import tempfile
+from pathlib import Path
 from typing import Any, Dict, Optional, cast
 
 from ast_mcp_server.path_guard import safe_cache_key
 
 # from .tools import parse_code_to_ast, create_asg_from_ast, analyze_code_structure # These are not used directly in this file
 
-# Directory to store cached ASTs and ASGs
-CACHE_DIR = os.path.join(tempfile.gettempdir(), "ast_mcp_cache")
-os.makedirs(CACHE_DIR, exist_ok=True)
+
+def _default_cache_dir() -> str:
+    override = os.environ.get("AST_MCP_CACHE_DIR", "").strip()
+    if override:
+        return override
+    suffix = f"_{os.getuid()}" if hasattr(os, "getuid") else ""
+    return os.path.join(tempfile.gettempdir(), f"ast_mcp_cache{suffix}")
+
+
+# Directory to store cached ASTs and ASGs (user-private on POSIX)
+CACHE_DIR = _default_cache_dir()
+if os.path.islink(CACHE_DIR):
+    raise RuntimeError(f"Refusing to use symlinked cache directory: {CACHE_DIR}")
+os.makedirs(CACHE_DIR, mode=0o700, exist_ok=True)
 
 
 def get_cache_path(code_hash: str, resource_type: str) -> str:
     """Get the cache file path for a given code hash and resource type."""
-    # safe_cache_key stops a crafted key from pointing outside CACHE_DIR
+    # safe_cache_key stops a crafted hash or type from pointing outside CACHE_DIR
     return os.path.join(
-        CACHE_DIR, f"{safe_cache_key(code_hash)}_{resource_type}.json"
+        CACHE_DIR,
+        f"{safe_cache_key(code_hash)}_{safe_cache_key(resource_type)}.json",
     )
+
+
+def _is_safe_cache_file(cache_path: str) -> bool:
+    """True if ``cache_path`` is not a symlink and resolves directly inside CACHE_DIR."""
+    if os.path.islink(cache_path):
+        return False
+    return Path(cache_path).resolve().parent == Path(CACHE_DIR).resolve()
+
+
+def _read_cache_json(cache_path: str) -> Optional[Dict[str, Any]]:
+    """Read JSON from a verified cache path, returning None if absent or unsafe."""
+    if not _is_safe_cache_file(cache_path) or not os.path.exists(cache_path):
+        return None
+    with open(cache_path, "r", encoding="utf-8") as f:
+        return cast(Dict[str, Any], json.load(f))
 
 
 def get_code_hash(code: str) -> str:
@@ -39,8 +67,12 @@ def cache_resource(code: str, resource_type: str, data: Dict[str, Any]) -> None:
     code_hash = get_code_hash(code)
     cache_path = get_cache_path(code_hash, resource_type)
 
+    if not _is_safe_cache_file(cache_path):
+        print(f"Refusing to write unsafe cache path: {cache_path}", file=sys.stderr)
+        return
+
     try:
-        with open(cache_path, "w") as f:
+        with open(cache_path, "w", encoding="utf-8") as f:
             json.dump(data, f)
     except Exception as e:
         print(f"Error caching resource: {e}", file=sys.stderr)
@@ -51,14 +83,11 @@ def get_cached_resource(code: str, resource_type: str) -> Optional[Dict[str, Any
     code_hash = get_code_hash(code)
     cache_path = get_cache_path(code_hash, resource_type)
 
-    if os.path.exists(cache_path):
-        try:
-            with open(cache_path, "r") as f:
-                return cast(Dict[str, Any], json.load(f))
-        except Exception as e:
-            print(f"Error reading cached resource: {e}", file=sys.stderr)
-
-    return None
+    try:
+        return _read_cache_json(cache_path)
+    except Exception as e:
+        print(f"Error reading cached resource: {e}", file=sys.stderr)
+        return None
 
 
 def register_resources(mcp_server: Any) -> None:
@@ -80,12 +109,12 @@ def register_resources(mcp_server: Any) -> None:
         """
         cache_path = get_cache_path(code_hash, "ast")
 
-        if os.path.exists(cache_path):
-            try:
-                with open(cache_path, "r") as f:
-                    return cast(Dict[str, Any], json.load(f))
-            except Exception as e:
-                return {"error": f"Error reading cached AST: {e}"}
+        try:
+            cached = _read_cache_json(cache_path)
+            if cached is not None:
+                return cached
+        except Exception as e:
+            return {"error": f"Error reading cached AST: {e}"}
 
         return {"error": "AST not found. Please use parse_to_ast tool first."}
 
@@ -105,12 +134,12 @@ def register_resources(mcp_server: Any) -> None:
         """
         cache_path = get_cache_path(code_hash, "asg")
 
-        if os.path.exists(cache_path):
-            try:
-                with open(cache_path, "r") as f:
-                    return cast(Dict[str, Any], json.load(f))
-            except Exception as e:
-                return {"error": f"Error reading cached ASG: {e}"}
+        try:
+            cached = _read_cache_json(cache_path)
+            if cached is not None:
+                return cached
+        except Exception as e:
+            return {"error": f"Error reading cached ASG: {e}"}
 
         return {"error": "ASG not found. Please use generate_asg tool first."}
 
@@ -130,12 +159,12 @@ def register_resources(mcp_server: Any) -> None:
         """
         cache_path = get_cache_path(code_hash, "analysis")
 
-        if os.path.exists(cache_path):
-            try:
-                with open(cache_path, "r") as f:
-                    return cast(Dict[str, Any], json.load(f))
-            except Exception as e:
-                return {"error": f"Error reading cached analysis: {e}"}
+        try:
+            cached = _read_cache_json(cache_path)
+            if cached is not None:
+                return cached
+        except Exception as e:
+            return {"error": f"Error reading cached analysis: {e}"}
 
         return {"error": "Analysis not found. Please use analyze_code tool first."}
 
@@ -155,12 +184,10 @@ def register_resources(mcp_server: Any) -> None:
         # Get the full AST
         cache_path = get_cache_path(code_hash, "ast")
 
-        if not os.path.exists(cache_path):
-            return {"error": "AST not found. Please use parse_to_ast tool first."}
-
         try:
-            with open(cache_path, "r") as f:
-                ast_data = cast(Dict[str, Any], json.load(f))
+            ast_data = _read_cache_json(cache_path)
+            if ast_data is None:
+                return {"error": "AST not found. Please use parse_to_ast tool first."}
 
             # Find the node by its ID
             def find_node(

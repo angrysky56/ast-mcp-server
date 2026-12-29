@@ -12,9 +12,7 @@ from typing import Dict
 from tree_sitter import Language, Parser
 
 # Define the path to store parser-related files
-PARSERS_PATH = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "ast_mcp_server/parsers"
-)
+PARSERS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "parsers")
 os.makedirs(PARSERS_PATH, exist_ok=True)
 
 # Define the language modules to use
@@ -63,10 +61,15 @@ def setup_languages() -> Dict[str, Language]:
             # Get the language object
             if module_name == "tree_sitter_typescript":
                 lang = Language(module.language_typescript())
+                languages[lang_name] = lang
+                print(f"Successfully loaded {lang_name} language")
+                if hasattr(module, "language_tsx"):
+                    languages["tsx"] = Language(module.language_tsx())
+                    print("Successfully loaded tsx language")
             else:
                 lang = Language(module.language())
-            languages[lang_name] = lang
-            print(f"Successfully loaded {lang_name} language")
+                languages[lang_name] = lang
+                print(f"Successfully loaded {lang_name} language")
         except Exception as e:
             print(f"Error loading {lang_name} language: {e}")
 
@@ -90,6 +93,8 @@ def test_parsers(languages: Dict[str, Language]) -> bool:
                 test_code = b"function hello() { console.log('world'); }"
             elif lang_name == "typescript":
                 test_code = b"function hello(): string { console.log('world'); return 'hello'; }"
+            elif lang_name == "tsx":
+                test_code = b"const Hello = (): JSX.Element => <div>world</div>;"
             elif lang_name == "go":
                 test_code = b'func main() { fmt.Println("Hello World") }'
             elif lang_name == "rust":

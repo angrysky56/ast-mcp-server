@@ -13,6 +13,7 @@ import sys
 from typing import Any, Dict, List, Optional
 
 # Try to import Neo4j driver
+GraphDatabase: Any
 try:
     from neo4j import GraphDatabase
 
@@ -196,10 +197,10 @@ class Neo4jClient:
             f"{file_path}:{asg_data['language']}:asg".encode(), usedforsecurity=False
         ).hexdigest()
 
-        # Prepare nodes and edges for batch insert
+        # Prepare nodes and edges for batch insert (namespaced by asg_id to avoid cross-file collisions)
         nodes = [
             {
-                "id": n["id"],
+                "id": f"{asg_id}_{n['id']}",
                 "type": n.get("type", "unknown"),
                 "text": n.get("text", "")[:500],
                 "start_byte": n.get("start_byte", 0),
@@ -210,8 +211,8 @@ class Neo4jClient:
 
         edges = [
             {
-                "source": e["source"],
-                "target": e["target"],
+                "source": f"{asg_id}_{e['source']}",
+                "target": f"{asg_id}_{e['target']}",
                 "type": e.get("type", "unknown"),
             }
             for e in asg_data.get("edges", [])

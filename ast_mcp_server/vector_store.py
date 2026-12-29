@@ -4,8 +4,9 @@ Vector Store module for Universal Semantic Structure.
 Provides ChromaDB integration for semantic search over nodes.
 """
 
+import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence, cast
 
 try:
     import chromadb
@@ -34,7 +35,8 @@ class VectorStore:
                 "chromadb is required. Install with: pip install chromadb"
             )
 
-        storage_path = Path(path) if path else DEFAULT_STORAGE_PATH
+        resolved_path = path or os.environ.get("USS_VECTOR_STORE_PATH")
+        storage_path = Path(resolved_path) if resolved_path else DEFAULT_STORAGE_PATH
         storage_path.mkdir(parents=True, exist_ok=True)
 
         self.client = chromadb.PersistentClient(
@@ -62,9 +64,12 @@ class VectorStore:
         if not nodes_with_embeddings:
             return 0
 
+        embeddings: List[Sequence[float]] = [
+            cast(Sequence[float], n.embedding) for n in nodes_with_embeddings
+        ]
         self.collection.add(
             ids=[n.id for n in nodes_with_embeddings],
-            embeddings=[n.embedding for n in nodes_with_embeddings],
+            embeddings=embeddings,
             documents=[n.content for n in nodes_with_embeddings],
             metadatas=[
                 {
@@ -111,8 +116,9 @@ class VectorStore:
 
         # Search by query text or embedding
         if embedding:
+            query_embeddings: List[Sequence[float]] = [embedding]
             results = self.collection.query(
-                query_embeddings=[embedding],
+                query_embeddings=query_embeddings,
                 n_results=n_results,
                 where=where,
                 include=["documents", "metadatas", "distances"],

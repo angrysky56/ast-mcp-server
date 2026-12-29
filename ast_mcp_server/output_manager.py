@@ -12,11 +12,20 @@ Saves analyses to structured folders with logical section breakdown:
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
+
+from ast_mcp_server.path_guard import (
+    PathNotAllowedError,
+    resolve_allowed_path,
+    safe_write_text,
+)
 
 # Output directory at project root
 PROJECT_ROOT = Path(__file__).parent.parent
 ANALYZED_PROJECTS_DIR = PROJECT_ROOT / "analyzed_projects"
+
+# Maximum characters allowed in a saved AI summary file
+MAX_SUMMARY_CHARS = 100_000
 
 
 class AnalysisOutputManager:
@@ -46,6 +55,7 @@ class AnalysisOutputManager:
         structure_data: Optional[Dict[str, Any]] = None,
         output_path: Optional[Path] = None,
         source_filename: Optional[str] = None,
+        extra_roots: Optional[Iterable[Path]] = None,
     ) -> Dict[str, Any]:
         """
         Save analysis to logical section files.
@@ -53,6 +63,9 @@ class AnalysisOutputManager:
         If output_path is provided, files are saved there.
         If source_filename is provided, it's used to create a subpath within output_path.
         """
+        roots: List[Path] = (
+            list(extra_roots) if extra_roots is not None else [ANALYZED_PROJECTS_DIR]
+        )
 
         if output_path:
             folder = output_path
@@ -60,11 +73,21 @@ class AnalysisOutputManager:
             folder = self.create_analysis_folder(project_name)
 
         if source_filename:
-            # Create a per-file subfolder instead of just a prefix
-            file_base = Path(source_filename).name.replace(".", "_")
+            # Sanitize filename into a safe single directory component
+            raw_name = Path(source_filename).name
+            file_base = self._sanitize_name(raw_name)
+            if not raw_name or raw_name in {".", ".."} or file_base == "unnamed":
+                file_base = "file"
             file_folder = folder / file_base
-            file_folder.mkdir(parents=True, exist_ok=True)
-            target_folder = file_folder
+            if file_folder.is_symlink():
+                raise PathNotAllowedError(
+                    f"Refusing to write into symlink directory: {file_folder}"
+                )
+            resolved_file_folder = resolve_allowed_path(
+                str(file_folder), extra_roots=roots
+            )
+            resolved_file_folder.mkdir(parents=True, exist_ok=True)
+            target_folder = resolved_file_folder
             file_prefix = ""
         else:
             target_folder = folder
@@ -77,7 +100,7 @@ class AnalysisOutputManager:
             # Functions section
             functions = self._format_functions(structure_data.get("functions", []))
             fname = f"{file_prefix}functions.json"
-            self._save_json(target_folder / fname, functions)
+            self._save_json(target_folder / fname, functions, extra_roots=roots)
             files_created.append(
                 str(Path(target_folder.name) / fname) if source_filename else fname
             )
@@ -85,7 +108,7 @@ class AnalysisOutputManager:
             # Classes section
             classes = self._format_classes(structure_data.get("classes", []))
             cname = f"{file_prefix}classes.json"
-            self._save_json(target_folder / cname, classes)
+            self._save_json(target_folder / cname, classes, extra_roots=roots)
             files_created.append(
                 str(Path(target_folder.name) / cname) if source_filename else cname
             )
@@ -93,7 +116,7 @@ class AnalysisOutputManager:
             # Imports section
             imports = self._format_imports(structure_data.get("imports", []))
             iname = f"{file_prefix}imports.json"
-            self._save_json(target_folder / iname, imports)
+            self._save_json(target_folder / iname, imports, extra_roots=roots)
             files_created.append(
                 str(Path(target_folder.name) / iname) if source_filename else iname
             )
@@ -110,7 +133,7 @@ class AnalysisOutputManager:
                 },
             }
             sname = f"{file_prefix}structure.json"
-            self._save_json(target_folder / sname, metrics)
+            self._save_json(target_folder / sname, metrics, extra_roots=roots)
             files_created.append(
                 str(Path(target_folder.name) / sname) if source_filename else sname
             )
@@ -125,7 +148,7 @@ class AnalysisOutputManager:
                 "edge_types": self._count_edge_types(asg_data.get("edges", [])),
             }
             gname = f"{file_prefix}semantic_graph.json"
-            self._save_json(target_folder / gname, graph_summary)
+            self._save_json(target_folder / gname, graph_summary, extra_roots=roots)
             files_created.append(
                 str(Path(target_folder.name) / gname) if source_filename else gname
             )
@@ -134,7 +157,7 @@ class AnalysisOutputManager:
         if ast_data and "error" not in ast_data:
             ast_clean = {k: v for k, v in ast_data.items() if k != "tree_object"}
             aname = f"{file_prefix}full_ast.json"
-            self._save_json(target_folder / aname, ast_clean)
+            self._save_json(target_folder / aname, ast_clean, extra_roots=roots)
             files_created.append(
                 str(Path(target_folder.name) / aname) if source_filename else aname
             )
@@ -149,12 +172,33 @@ class AnalysisOutputManager:
                 "files_created": files_created,
                 "output_folder": str(folder),
             }
-            self._save_json(metadata_path, metadata)
+            self._save_json(metadata_path, metadata, extra_roots=roots)
 
         return {
             "folder": str(target_folder),
             "files_created": files_created,
         }
+
+    def save_summary(
+        self,
+        target_folder: Path,
+        summary: str,
+        *,
+        extra_roots: Optional[Iterable[Path]] = None,
+    ) -> Path:
+        """Sanitize and safely write ``summary.txt`` inside ``target_folder``."""
+        if not isinstance(summary, str):
+            raise TypeError("Summary must be a string.")
+        roots: List[Path] = (
+            list(extra_roots) if extra_roots is not None else [ANALYZED_PROJECTS_DIR]
+        )
+        cleaned = summary.replace("\x00", "")
+        if len(cleaned) > MAX_SUMMARY_CHARS:
+            cleaned = cleaned[:MAX_SUMMARY_CHARS] + "\n... [truncated]"
+        summary_path = Path(target_folder) / "summary.txt"
+        return safe_write_text(
+            summary_path, cleaned, extra_roots=roots, encoding="utf-8"
+        )
 
     def _format_functions(self, functions: List[Dict]) -> Dict[str, Any]:
         """Format functions into a readable structure."""
@@ -204,13 +248,29 @@ class AnalysisOutputManager:
             counts[edge_type] = counts.get(edge_type, 0) + 1
         return counts
 
-    def _save_json(self, path: Path, data: Any) -> None:
-        """Save data to JSON file with pretty formatting."""
-        path.write_text(json.dumps(data, indent=2, ensure_ascii=False))
+    def _save_json(
+        self,
+        path: Path,
+        data: Any,
+        extra_roots: Optional[Iterable[Path]] = None,
+    ) -> None:
+        """Save data to JSON file with pretty formatting and containment checks."""
+        roots: List[Path] = (
+            list(extra_roots) if extra_roots is not None else [ANALYZED_PROJECTS_DIR]
+        )
+        safe_write_text(
+            path,
+            json.dumps(data, indent=2, ensure_ascii=False),
+            extra_roots=roots,
+            encoding="utf-8",
+        )
 
     def _sanitize_name(self, name: str) -> str:
-        """Convert project name to safe filename."""
-        return "".join(c if c.isalnum() or c in "-_" else "_" for c in name)
+        """Convert a project or file name into a safe single path segment."""
+        sanitized = "".join(c if c.isalnum() or c in "-_" else "_" for c in name).strip(
+            "_"
+        )
+        return sanitized or "unnamed"
 
 
 # Module-level instance for convenience

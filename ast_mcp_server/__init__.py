@@ -5,4 +5,4 @@ A Model Context Protocol (MCP) server that provides code structure and semantic 
 capabilities using Abstract Syntax Trees (ASTs) and Abstract Semantic Graphs (ASGs).
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

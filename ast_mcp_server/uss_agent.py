@@ -214,14 +214,18 @@ Respond in this JSON format:
             "chromadb_result": None,
         }
 
-        # Execute Neo4j query if specified
+        # Execute Neo4j query if specified (always read-only for LLM-generated Cypher)
         if decision.get("database") in ["neo4j", "both"]:
             cypher = decision.get("neo4j_query")
             if cypher and self.neo4j and self.neo4j.is_connected():
                 try:
+                    from ast_mcp_server.neo4j_tools import validate_read_only_cypher
+
+                    validate_read_only_cypher(cypher)
                     with self.neo4j.driver.session(database=self.neo4j.db) as session:  # type: ignore
-                        result = session.run(cypher)
-                        records = [dict(record) for record in result]
+                        records = session.execute_read(
+                            lambda tx: [dict(record) for record in tx.run(cypher)]
+                        )
                         results["neo4j_result"] = {
                             "count": len(records),
                             "records": records[:20],  # Limit for response size
@@ -284,15 +288,28 @@ Provide a clear, helpful answer.
             future = pool.submit(asyncio.run, self.query(user_query))
             return future.result(timeout=120)
 
-    async def execute_cypher(self, cypher: str) -> Dict[str, Any]:
-        """Execute a raw Cypher query."""
+    async def execute_cypher(self, cypher: str, read_only: bool = True) -> Dict[str, Any]:
+        """Execute a Cypher query (read-only by default)."""
+        if read_only:
+            try:
+                from ast_mcp_server.neo4j_tools import validate_read_only_cypher
+
+                validate_read_only_cypher(cypher)
+            except ValueError as e:
+                return {"error": str(e)}
+
         if not self.neo4j or not self.neo4j.is_connected():
             return {"error": "Neo4j not connected"}
 
         try:
             with self.neo4j.driver.session(database=self.neo4j.db) as session:  # type: ignore
-                result = session.run(cypher)
-                records = [dict(record) for record in result]
+                if read_only:
+                    records = session.execute_read(
+                        lambda tx: [dict(record) for record in tx.run(cypher)]
+                    )
+                else:
+                    result = session.run(cypher)
+                    records = [dict(record) for record in result]
                 return {"count": len(records), "records": records}
         except Exception as e:
             return {"error": str(e)}

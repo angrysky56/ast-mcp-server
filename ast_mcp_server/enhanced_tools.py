@@ -276,7 +276,7 @@ def parse_code_to_ast_incremental(
 
         # NOTE: tree_object removed from result to prevent C-based Tree reference leaks
         # The tree object is only needed internally for incremental parsing
-        result = {
+        result: Dict[str, Any] = {
             "language": language,
             "ast": ast,
         }
@@ -895,7 +895,7 @@ def register_enhanced_tools(mcp_server: Any) -> None:
         previous_tree = None
         if old_code:
             old_result = parse_code_to_ast_incremental(
-                old_code, language=language, filename=filename
+                old_code, language=language, filename=filename, include_tree=True
             )
             if "error" not in old_result and "tree_object" in old_result:
                 previous_tree = old_result["tree_object"]

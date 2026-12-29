@@ -5,7 +5,6 @@ This module provides a rich command-line interface using typer and rich
 for managing the AST MCP server with integrated ast-grep transformation tools.
 """
 
-import sys
 from typing import Optional
 
 import typer
@@ -52,21 +51,17 @@ def build_parsers() -> None:
     console.print("[blue]Building tree-sitter parsers...[/blue]")
 
     try:
-        # trunk-ignore(bandit/B404)
-        import subprocess
+        from ast_mcp_server.build_parsers import main as build_parsers_main
 
-        # trunk-ignore(bandit/B603)
-        result = subprocess.run(  # noqa: S603
-            [sys.executable, "build_parsers.py"], capture_output=True, text=True
-        )
-
-        if result.returncode == 0:
-            console.print("✅ [green]Parsers built successfully![/green]")
-        else:
-            console.print(f"❌ [red]Parser build failed:[/red] {result.stderr}")
-
+        build_parsers_main()
+        console.print("✅ [green]Parsers built successfully![/green]")
+    except SystemExit as e:
+        if e.code not in (0, None):
+            console.print(f"❌ [red]Parser build failed (exit {e.code})[/red]")
+            raise typer.Exit(code=int(e.code) if isinstance(e.code, int) else 1)
     except Exception as e:
         console.print(f"❌ [red]Error building parsers:[/red] {e}")
+        raise typer.Exit(code=1)
 
 
 @app.command()

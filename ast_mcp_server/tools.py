@@ -97,6 +97,9 @@ def init_parsers() -> bool:
 
                 languages[lang_name] = Language(lang_obj)
                 available_languages.append(lang_name)
+                if lang_name == "typescript" and hasattr(module, "language_tsx"):
+                    languages["tsx"] = Language(module.language_tsx())
+                    available_languages.append("tsx")
             except ImportError:
                 print(
                     f"Module {module_name} not found. Some language support may be limited.",
@@ -502,10 +505,41 @@ def analyze_code_structure(
         "complexity_metrics": {"max_nesting_level": 0, "total_nodes": 0},
     }
 
-    # Calculate metrics based on language
+    # Compute generic AST complexity metrics for all languages
+    nesting_types = {
+        "if_statement",
+        "for_statement",
+        "for_in_statement",
+        "while_statement",
+        "do_statement",
+        "try_statement",
+        "with_statement",
+        "match_statement",
+        "switch_statement",
+        "select_statement",
+        "match_expression",
+    }
+
+    def _count_nodes(node: Dict[str, Any]) -> int:
+        return 1 + sum(_count_nodes(c) for c in node.get("children", []))
+
+    def _max_nesting(node: Dict[str, Any], depth: int = 0) -> int:
+        if node["type"] in nesting_types:
+            depth += 1
+        max_depth = depth
+        for child in node.get("children", []):
+            child_max = _max_nesting(child, depth)
+            if child_max > max_depth:
+                max_depth = child_max
+        return max_depth
+
+    structure["complexity_metrics"]["total_nodes"] = _count_nodes(ast)
+    structure["complexity_metrics"]["max_nesting_level"] = _max_nesting(ast)
+
+    # Calculate language-specific metadata
     if language == "python":
         analyze_python_structure(ast, structure)
-    elif language in ["javascript", "typescript"]:
+    elif language in ["javascript", "typescript", "tsx"]:
         analyze_js_ts_structure(ast, structure)
     elif language == "go":
         analyze_go_structure(ast, structure)
@@ -730,16 +764,71 @@ def analyze_js_ts_structure(ast: Dict[str, Any], structure: Dict[str, Any]) -> N
     # We let it handle the generic node count and nesting depth calculation.
 
 
-def analyze_go_structure(_ast: Dict[str, Any], _structure: Dict[str, Any]) -> None:
+def analyze_go_structure(ast: Dict[str, Any], structure: Dict[str, Any]) -> None:
     """Analyze Go code structure.
 
-    Similar implementation as the Python version but adapted for Go.
-    Currently a placeholder for future implementation.
+    Extracts functions, methods, named types (structs/interfaces), and imports.
 
     Args:
         ast: The parsed AST dictionary
         structure: Output dictionary to populate with analysis results
     """
+    functions: List[Dict[str, Any]] = []
+    classes: List[Dict[str, Any]] = []
+    imports: List[Dict[str, Any]] = []
+
+    def extract_structures(node: Dict[str, Any]) -> None:
+        node_type = node["type"]
+        if node_type in ("function_declaration", "method_declaration"):
+            name = "anonymous"
+            for child in node.get("children", []):
+                if child["type"] in ("identifier", "field_identifier"):
+                    name = child["text"]
+                    break
+            functions.append(
+                {
+                    "name": name,
+                    "location": {
+                        "start_line": node["start_point"]["row"] + 1,
+                        "end_line": node["end_point"]["row"] + 1,
+                    },
+                    "parameters": [],
+                }
+            )
+        elif node_type == "type_spec":
+            name = ""
+            for child in node.get("children", []):
+                if child["type"] == "type_identifier":
+                    name = child["text"]
+                    break
+            if name:
+                classes.append(
+                    {
+                        "name": name,
+                        "location": {
+                            "start_line": node["start_point"]["row"] + 1,
+                            "end_line": node["end_point"]["row"] + 1,
+                        },
+                    }
+                )
+        elif node_type == "import_spec":
+            for child in node.get("children", []):
+                if child["type"] == "interpreted_string_literal":
+                    imports.append(
+                        {
+                            "module": child["text"].strip('"'),
+                            "line": node["start_point"]["row"] + 1,
+                        }
+                    )
+                    break
+
+        for child in node.get("children", []):
+            extract_structures(child)
+
+    extract_structures(ast)
+    structure["functions"] = functions
+    structure["classes"] = classes
+    structure["imports"] = imports
 
 
 def register_tools(mcp_server: Any) -> None:

@@ -122,19 +122,28 @@ class AstGrepTransformer:
         # Normalize language for ast-grep
         ast_grep_lang = self._normalize_language_for_ast_grep(language)
 
-        # Create temporary file
-        temp_file = self.temp_dir / f"search.{self._get_file_extension(language)}"
-        temp_file.write_text(code, encoding="utf-8")
+        # Create unique temporary file to avoid concurrent call collisions
+        ext = self._get_file_extension(language)
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=self.temp_dir,
+            prefix="search_",
+            suffix=f".{ext}",
+            delete=False,
+        ) as tf:
+            tf.write(code)
+            temp_file = Path(tf.name)
 
         try:
-            # Run ast-grep search
+            # Use --option=value and -- separator to prevent CLI flag injection (CWE-88)
             cmd = [
                 self.ast_grep_path,
-                "--pattern",
-                pattern,
-                "--lang",
-                ast_grep_lang,
+                "run",
+                f"--pattern={pattern}",
+                f"--lang={ast_grep_lang}",
                 "--json",
+                "--",
                 str(temp_file),
             ]
 
@@ -167,7 +176,7 @@ class AstGrepTransformer:
                         .get("end", {})
                         .get("column", 0),
                         matched_text=match_data.get("text", ""),
-                        file_path=str(temp_file),
+                        file_path=filename,
                     )
                     matches.append(match)
 
@@ -225,27 +234,35 @@ class AstGrepTransformer:
         # Normalize language for ast-grep
         ast_grep_lang = self._normalize_language_for_ast_grep(language)
 
-        # Create temporary file
-        temp_file = self.temp_dir / f"transform.{self._get_file_extension(language)}"
-        temp_file.write_text(code, encoding="utf-8")
+        # Create unique temporary file to avoid concurrent call collisions
+        ext = self._get_file_extension(language)
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=self.temp_dir,
+            prefix="transform_",
+            suffix=f".{ext}",
+            delete=False,
+        ) as tf:
+            tf.write(code)
+            temp_file = Path(tf.name)
 
         try:
-            # Build ast-grep command
+            # Use --option=value and -- separator to prevent CLI flag injection (CWE-88)
             cmd = [
                 self.ast_grep_path,
-                "--pattern",
-                pattern,
-                "--rewrite",
-                replacement,
-                "--lang",
-                ast_grep_lang,
-                str(temp_file),
+                "run",
+                f"--pattern={pattern}",
+                f"--rewrite={replacement}",
+                f"--lang={ast_grep_lang}",
             ]
 
             if interactive:
                 cmd.append("--interactive")
             else:
                 cmd.append("--update-all")
+
+            cmd.extend(["--", str(temp_file)])
 
             # Safe to run: cmd is a list of arguments, avoiding shell injection.
             # trunk-ignore(bandit/B603)

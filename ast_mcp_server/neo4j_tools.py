@@ -5,6 +5,7 @@ This module provides tools for syncing code analysis results (AST, ASG, Metrics)
 to a Neo4j graph database.
 """
 
+import re
 from typing import Any, Dict, Optional
 
 from ast_mcp_server.neo4j_client import get_neo4j_client
@@ -13,6 +14,31 @@ from ast_mcp_server.tools import (
     create_asg_from_ast,
     parse_code_to_ast,
 )
+
+# Strip comments and string literals before checking for write/admin Cypher clauses.
+_CYPHER_COMMENTS_AND_STRINGS_RE = re.compile(
+    r"//[^\n]*|/\*.*?\*/|'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|`(?:``|[^`])*`",
+    re.DOTALL,
+)
+_CYPHER_MUTATING_RE = re.compile(
+    r"\b(?:CREATE|MERGE|DELETE|DETACH|SET|REMOVE|DROP|FOREACH)\b"
+    r"|\bLOAD\s+CSV\b"
+    r"|\bCALL\s+(?:dbms|apoc\.(?:export|load|periodic|cypher\.runWrite))\b",
+    re.IGNORECASE,
+)
+
+
+def validate_read_only_cypher(query: str) -> None:
+    """Raise ValueError if a Cypher query contains mutating or dangerous clauses."""
+    if not query or not query.strip():
+        raise ValueError("Cypher query must not be empty.")
+    stripped = _CYPHER_COMMENTS_AND_STRINGS_RE.sub(" ", query)
+    match = _CYPHER_MUTATING_RE.search(stripped)
+    if match:
+        raise ValueError(
+            f"Mutating or disallowed Cypher clause '{match.group(0)}' is blocked "
+            "in read-only mode."
+        )
 
 
 def sync_file_to_graph(
@@ -67,9 +93,21 @@ def sync_file_to_graph(
 
 
 def query_neo4j_graph(
-    query: str, parameters: Optional[Dict[str, Any]] = None
+    query: str,
+    parameters: Optional[Dict[str, Any]] = None,
+    read_only: bool = True,
 ) -> Dict[str, Any]:
-    """Execute Cypher query on code graph. Returns {records, count}."""
+    """Execute Cypher query on code graph. Returns {records, count}.
+
+    By default ``read_only=True`` enforces read-only Cypher validation and runs
+    the query inside a Neo4j read transaction.
+    """
+    if read_only:
+        try:
+            validate_read_only_cypher(query)
+        except ValueError as e:
+            return {"error": str(e)}
+
     neo4j_client = get_neo4j_client()
 
     if not neo4j_client.is_connected() or not neo4j_client.driver:
@@ -79,8 +117,14 @@ def query_neo4j_graph(
 
     try:
         with neo4j_client.driver.session(database=neo4j_client.db) as session:
-            result = session.run(query, parameters or {})
-            records = [dict(record) for record in result]
+            params = parameters or {}
+            if read_only:
+                records = session.execute_read(
+                    lambda tx: [dict(record) for record in tx.run(query, params)]
+                )
+            else:
+                result = session.run(query, params)
+                records = [dict(record) for record in result]
             return {"records": records, "count": len(records)}
     except Exception as e:
         return {"error": f"Query execution failed: {str(e)}"}
