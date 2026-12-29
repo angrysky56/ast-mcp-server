@@ -42,3 +42,4 @@ venv.bak/
 vendor/
 uss_data/chroma/
 analyzed_projects/
+*.log

@@ -1,5 +1,5 @@
 version = 1
-revision = 2
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.13'",
@@ -85,10 +85,8 @@ source = { editable = "." }
 dependencies = [
     { name = "ast-grep-cli" },
     { name = "ast-grep-py" },
-    { name = "chromadb" },
     { name = "httpx" },
     { name = "mcp", extra = ["cli"] },
-    { name = "neo4j" },
     { name = "python-dotenv" },
     { name = "rich" },
     { name = "tree-sitter" },
@@ -104,6 +102,10 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+all = [
+    { name = "chromadb" },
+    { name = "neo4j" },
+]
 dev = [
     { name = "black" },
     { name = "flake8" },
@@ -118,10 +120,16 @@ docs = [
     { name = "sphinx" },
     { name = "sphinx-rtd-theme" },
 ]
+neo4j = [
+    { name = "neo4j" },
+]
 testing = [
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
+]
+uss = [
+    { name = "chromadb" },
 ]
 
 [package.metadata]
@@ -129,14 +137,16 @@ requires-dist = [
     { name = "ast-grep-cli", specifier = ">=0.40.1" },
     { name = "ast-grep-py", specifier = ">=0.40.1" },
     { name = "black", marker = "extra == 'dev'", specifier = ">=23.0.0" },
-    { name = "chromadb", specifier = ">=0.4.0" },
+    { name = "chromadb", marker = "extra == 'all'", specifier = ">=0.4.0" },
+    { name = "chromadb", marker = "extra == 'uss'", specifier = ">=0.4.0" },
     { name = "flake8", marker = "extra == 'dev'", specifier = ">=6.0.0" },
     { name = "httpx", specifier = ">=0.25.0" },
     { name = "isort", marker = "extra == 'dev'", specifier = ">=5.12.0" },
     { name = "mcp", extras = ["cli"], specifier = ">=0.11.1" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.0.0" },
     { name = "myst-parser", marker = "extra == 'docs'", specifier = ">=2.0.0" },
-    { name = "neo4j", specifier = "==6.0.3" },
+    { name = "neo4j", marker = "extra == 'all'", specifier = ">=6.0.0,<7.0.0" },
+    { name = "neo4j", marker = "extra == 'neo4j'", specifier = ">=6.0.0,<7.0.0" },
     { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=3.0.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=7.0.0" },
     { name = "pytest", marker = "extra == 'testing'", specifier = ">=7.0.0" },
@@ -158,7 +168,7 @@ requires-dist = [
     { name = "tree-sitter-typescript", specifier = ">=0.23.2" },
     { name = "typer", specifier = ">=0.20.0" },
 ]
-provides-extras = ["dev", "testing", "docs"]
+provides-extras = ["neo4j", "uss", "all", "dev", "testing", "docs"]
 
 [[package]]
 name = "attrs"

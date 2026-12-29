@@ -13,7 +13,7 @@ import os
 import sys
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, cast
+from typing import Any, Callable, Dict, List, Optional
 
 import httpx
 from mcp.server.fastmcp import FastMCP
@@ -29,7 +29,11 @@ from ast_mcp_server.path_guard import (
     read_source_file,
     resolve_allowed_path,
 )
-from ast_mcp_server.resources import get_cache_path, register_resources
+from ast_mcp_server.resources import (
+    get_cache_path,
+    read_cache_json,
+    register_resources,
+)
 from ast_mcp_server.server_llm import get_server_llm
 from ast_mcp_server.tools import (
     analyze_code_structure,
@@ -423,25 +427,24 @@ if ENHANCED_TOOLS_AVAILABLE:
     def diff_resource(diff_hash: str) -> Dict[str, Any]:
         """Resource for cached AST diff between code versions."""
         cache_path = get_cache_path(diff_hash, "diff")
-        if os.path.exists(cache_path):
-            try:
-                with open(cache_path, "r", encoding="utf-8") as f:
-                    return cast(Dict[str, Any], json.load(f))
-            except (OSError, IOError, json.JSONDecodeError) as e:
-                return {"error": f"Error reading cached diff: {e}"}
+        try:
+            cached = read_cache_json(cache_path)
+            if cached is not None:
+                return cached
+        except (OSError, IOError, json.JSONDecodeError) as e:
+            return {"error": f"Error reading cached diff: {e}"}
         return {"error": "Diff not found. Use diff_ast tool first."}
 
     @mcp.resource("enhanced_asg://{code_hash}")
     def enhanced_asg_resource(code_hash: str) -> Dict[str, Any]:
         """Resource for cached enhanced ASG."""
-
         cache_path = get_cache_path(code_hash, "enhanced_asg")
-        if os.path.exists(cache_path):
-            try:
-                with open(cache_path, "r", encoding="utf-8") as f:
-                    return cast(Dict[str, Any], json.load(f))
-            except (OSError, IOError, json.JSONDecodeError) as e:
-                return {"error": f"Error reading cached enhanced ASG: {e}"}
+        try:
+            cached = read_cache_json(cache_path)
+            if cached is not None:
+                return cached
+        except (OSError, IOError, json.JSONDecodeError) as e:
+            return {"error": f"Error reading cached enhanced ASG: {e}"}
         return {
             "error": "Enhanced ASG not found. Use generate_enhanced_asg tool first."
         }

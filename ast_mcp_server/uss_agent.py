@@ -289,11 +289,19 @@ Provide a clear, helpful answer.
             return future.result(timeout=120)
 
     async def execute_cypher(self, cypher: str, read_only: bool = True) -> Dict[str, Any]:
-        """Execute a Cypher query (read-only by default)."""
+        """Execute a Cypher query (read-only unless enabled on the server)."""
+        from ast_mcp_server.neo4j_tools import (
+            ALLOW_NEO4J_WRITES_ENV,
+            neo4j_writes_allowed,
+            validate_read_only_cypher,
+        )
+
+        if not read_only and not neo4j_writes_allowed():
+            return {
+                "error": f"Neo4j writes are disabled. Set {ALLOW_NEO4J_WRITES_ENV}=true on the server to allow them."
+            }
         if read_only:
             try:
-                from ast_mcp_server.neo4j_tools import validate_read_only_cypher
-
                 validate_read_only_cypher(cypher)
             except ValueError as e:
                 return {"error": str(e)}

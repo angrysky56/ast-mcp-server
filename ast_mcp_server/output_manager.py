@@ -9,6 +9,7 @@ Saves analyses to structured folders with logical section breakdown:
 - metadata.json - Analysis timestamp and settings
 """
 
+import hashlib
 import json
 from datetime import datetime
 from pathlib import Path
@@ -74,10 +75,18 @@ class AnalysisOutputManager:
 
         if source_filename:
             # Sanitize filename into a safe single directory component
-            raw_name = Path(source_filename).name
+            source_path = Path(source_filename)
+            raw_name = source_path.name
             file_base = self._sanitize_name(raw_name)
             if not raw_name or raw_name in {".", ".."} or file_base == "unnamed":
                 file_base = "file"
+            else:
+                parent_str = source_path.parent.as_posix()
+                if parent_str not in {"", ".", "/"}:
+                    parent_hash = hashlib.md5(
+                        parent_str.encode("utf-8"), usedforsecurity=False
+                    ).hexdigest()[:8]
+                    file_base = f"{file_base}_{parent_hash}"
             file_folder = folder / file_base
             if file_folder.is_symlink():
                 raise PathNotAllowedError(

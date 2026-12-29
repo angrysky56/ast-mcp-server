@@ -6,19 +6,18 @@ An MCP (Model Context Protocol) server that provides code structure and semantic
 
 - Parse code into Abstract Syntax Trees (AST)
 - Generate Abstract Semantic Graphs (ASG) from code
-- Analyze code structure and complexity
-- Support for multiple programming languages (Python, JavaScript, TypeScript, Go, Rust, C/C++, Java)
+- Analyze code structure and complexity across supported languages
+- Support for Python, JavaScript, TypeScript, TSX, Go, Rust, C, C++, and Java
+- Structural code search and transformation via `ast-grep`
+- Incremental parsing and AST diffing
+- Optional Neo4j graph persistence and ChromaDB semantic search (USS)
 - Compatible with Claude Desktop and other MCP clients
-- Incremental parsing for faster processing of large files
-- Enhanced scope handling and more complete semantic analysis
-- AST diffing to identify changes between code versions
-- Resource caching for improved performance
 
 ## Installation
 
 ### Prerequisites
 
-- Python 3.9 or higher
+- Python 3.12 or higher
 - [uv](https://docs.astral.sh/uv/) package manager (recommended) or pip
 
 ### Using uv (Recommended)
@@ -33,16 +32,19 @@ cd ast-mcp-server
 2. Install the project and dependencies:
 
 ```bash
-# Install the project in development mode with all dependencies
+# Core AST/ASG analysis and ast-grep transformation tools
 uv sync
 
-# Or install with specific optional dependencies
-uv sync --extra dev  # Development tools
-uv sync --extra testing  # Testing dependencies
-uv sync --extra docs  # Documentation tools
+# Optional extras
+uv sync --extra neo4j    # Neo4j graph database integration
+uv sync --extra uss      # ChromaDB vector store for semantic search
+uv sync --extra all      # Both Neo4j and ChromaDB
+uv sync --extra dev      # Linting, formatting, and type checking
+uv sync --extra testing  # Test dependencies
+uv sync --extra docs     # Documentation tools
 ```
 
-3. Build the tree-sitter parsers:
+3. Build/verify the tree-sitter parsers:
 
 ```bash
 uv run build-parsers
@@ -51,27 +53,20 @@ uv run build-parsers
 ### Using pip (Alternative)
 
 ```bash
-# Create and activate virtual environment
 python -m venv .venv
 source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-
-# Install dependencies
 pip install -e .
-
-# Build parsers
-python build_parsers.py
+python -m ast_mcp_server.build_parsers
 ```
 
 ## Usage with Claude Desktop
 
-1. Configure Claude Desktop to use the server by editing your configuration file:
+1. Edit your Claude Desktop configuration file:
+   - macOS: `~/Library/Application Support/claude-desktop/claude_desktop_config.json`
+   - Linux: `~/.config/claude-desktop/claude_desktop_config.json`
+   - Windows: `%APPDATA%\claude-desktop\claude_desktop_config.json`
 
-**Location of config file:**
-- macOS: `~/Library/Application Support/claude-desktop/claude_desktop_config.json`
-- Linux: `~/.config/claude-desktop/claude_desktop_config.json`
-- Windows: `%APPDATA%\claude-desktop\claude_desktop_config.json`
-
-2. Add the AST MCP server configuration:
+2. Add the AST MCP server entry (replace `/absolute/path/to/ast-mcp-server` with your clone location):
 
 ```json
 {
@@ -80,245 +75,121 @@ python build_parsers.py
       "command": "uv",
       "args": [
         "--directory",
-        "/home/ty/Repositories/ai_workspace/ast-mcp-server/ast_mcp_server",
+        "/absolute/path/to/ast-mcp-server",
         "run",
-        "server.py"
+        "ast-mcp-server"
       ]
     }
   }
 }
 ```
 
-**Important:** Replace `/absolute/path/to/ast-mcp-server` with the actual absolute path on your system.
-
-3. Restart Claude Desktop to load the new MCP server.
-
-4. In Claude Desktop, you can now use the AST-based code analysis tools by referencing code files or pasting code snippets.
+3. Restart Claude Desktop to load the server.
 
 ![Antigravity Self-Scan Example](image.png)
 
-## Security: which folders the server can read
+## Security
 
-Tools that take a `filename`, `project_path` or `output_folder` only work
-inside an allow-list of folders. Set it in `.env`:
+- **Folder allow-list (`AST_MCP_ALLOWED_ROOTS`)**: Tools that take `filename`, `project_path`, `output_folder`, or `graph_path` only operate inside allow-listed directories (colon-separated on Linux/macOS, semicolon-separated on Windows). If unset, only the server's current working directory is allowed.
+- **Credential protection**: Sensitive directories (`.ssh`, `.gnupg`, `.aws`, `.kube`, `.docker`) and files (`.env`, `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, SSH keys, `.netrc`, `.pgpass`, `.npmrc`, `.pypirc`, `.htpasswd`) are refused case-insensitively even inside allowed folders.
+- **Symlink-safe writes**: Report outputs and `summary.txt` are verified for realpath containment, written with `O_NOFOLLOW` and UTF-8 encoding, and never overwrite existing symlinks. `summary.txt` strips NUL bytes and caps output at 100,000 characters.
+- **Private cache directory (`AST_MCP_CACHE_DIR`)**: Cached resources default to a user-private (`0700`) directory under the OS temp folder, refuse symlinks on read/write, and sanitize both hash and resource-type segments.
+- **Read-only Neo4j queries by default (`AST_MCP_ALLOW_NEO4J_WRITES`)**: `query_neo4j_graph` validates Cypher queries to block mutating/admin clauses and executes in a read transaction unless the server operator explicitly sets `AST_MCP_ALLOW_NEO4J_WRITES=true`. LLM-generated queries in `USSAgent.query` are always read-only.
+- **Passing code directly**: When real source code is passed in `code`, `filename` is only used as a language hint.
 
-```bash
-AST_MCP_ALLOWED_ROOTS=/home/you/projects:/another/folder
-```
+This is a local, single-user stdio server. These controls limit what a confused or prompt-injected agent can access or modify; they are not an OS sandbox.
 
-- If unset, only the folder the server is started in is allowed.
-- `..`, `~` and symlinks are resolved before the check, so a link pointing
-  outside an allowed folder is refused.
-- Files that usually hold secrets (`.env`, `*.pem`, `*.key`, SSH keys,
-  anything under `.ssh` / `.aws` / `.gnupg` / `.kube`) are refused even inside
-  an allowed folder. This matters because `analyze_source_file` sends file
-  contents to your configured LLM provider for the summary.
-- Passing code directly (the `code` argument) is unaffected; `filename` is
-  then only a language hint.
+## Available Tools & Resources
 
-This is a local, single-user stdio server. The allow-list limits what a
-confused or prompt-injected agent can make it read; it is not a sandbox.
-
-## Development
-
-### Development Environment Setup
-
-```bash
-# Install with development dependencies
-uv sync --extra dev
-
-# Install pre-commit hooks (optional)
-uv run pre-commit install
-```
-
-### Running in Development Mode
-
-To run the server in development mode with the MCP inspector:
-
-```bash
-# Using uv
-uv run --extra dev -- -m mcp dev server.py
-
-# Or using the development script
-./dev_server.sh
-```
-
-### Testing
-
-```bash
-# Run all tests
-uv run --extra testing pytest
-
-# Run tests with coverage
-uv run --extra testing pytest --cov=ast_mcp_server --cov-report=html
-
-# Run specific tests
-uv run --extra testing pytest tests/test_specific.py
-```
-
-### Code Quality
-
-```bash
-# Format code
-uv run black .
-uv run isort .
-
-# Lint code
-uv run flake8 .
-
-# Type checking
-uv run mypy ast_mcp_server/
-```
-
-## Available Tools
-
-The server provides the following tools for code analysis:
-
-### Basic Tools
-- `parse_to_ast`: Parse code into an Abstract Syntax Tree
-- `generate_asg`: Generate an Abstract Semantic Graph from code
-- `analyze_code`: Analyze code structure and complexity
-- `supported_languages`: Get the list of supported programming languages
-
-### Caching Tools
-- `parse_and_cache`: Parse code into an AST and cache it for resource access
-- `generate_and_cache_asg`: Generate an ASG and cache it for resource access
-- `analyze_and_cache`: Analyze code and cache the results for resource access
+### Core AST/ASG Tools
+- `parse_to_ast`: Parse code or a file into an Abstract Syntax Tree
+- `generate_asg`: Generate an Abstract Semantic Graph from code or a file
+- `analyze_code`: Extract functions, classes, imports, and complexity metrics
+- `analyze_source_file`: Analyze a single source file, save JSON reports to disk, and optionally generate an AI summary
+- `analyze_project`: Recursively analyze a project directory, save reports, and optionally sync to Neo4j
 
 ### Enhanced Tools
-- `parse_to_ast_incremental`: Parse code with incremental support for faster processing
-- `generate_enhanced_asg`: Generate an enhanced ASG with better scope handling
-- `diff_ast`: Find differences between two versions of code
-- `find_node_at_position`: Locate a specific node at a given line and column
-- `parse_and_cache_incremental`: Parse code incrementally and cache the results
-- `generate_and_cache_enhanced_asg`: Generate an enhanced ASG and cache it
-- `ast_diff_and_cache`: Generate an AST diff and cache it
+- `parse_to_ast_incremental`: Incremental tree-sitter parsing
+- `generate_enhanced_asg`: Enhanced ASG with scope hierarchy and control-flow edges
+- `diff_ast`: Diff two versions of code structurally
+- `find_node_at_position`: Locate the AST node at a given line/column
 
-## Adding Language Support
+### Structural Transformation Tools (`ast-grep`)
+- `search_code_patterns`: Search for structural AST patterns
+- `transform_code_patterns`: Rewrite structural AST patterns (with `preview_only` support)
+- `validate_ast_pattern`: Validate `ast-grep` pattern syntax for a language
+- `list_transformation_examples`: Return common search/refactoring pattern examples
 
-To add support for additional programming languages:
+### Neo4j & USS Tools (Optional Extras)
+- `sync_file_to_graph`: Store AST, ASG, and structure analysis in Neo4j
+- `query_neo4j_graph`: Execute Cypher queries (read-only unless `AST_MCP_ALLOW_NEO4J_WRITES=true`)
+- `ask_uss_agent`: Ask natural-language questions over Neo4j/ChromaDB via OpenRouter
+- `uss_agent_status`: Check availability of Neo4j, ChromaDB, and LLM configuration
 
-1. Install the corresponding tree-sitter language package:
+### MCP Resources
+- `ast://{code_hash}` and `ast://{code_hash}/node/{node_id}`
+- `asg://{code_hash}`
+- `analysis://{code_hash}`
+- `diff://{diff_hash}`
+- `enhanced_asg://{code_hash}`
 
-```bash
-uv add tree-sitter-<language>
-```
-
-2. Update the `LANGUAGE_MODULES` dictionary in `build_parsers.py` and `ast_mcp_server/tools.py`.
-
-3. Build the parsers:
-
-```bash
-uv run build-parsers
-```
-
-### Currently Supported Languages
+## Supported Languages
 
 - **Python** (`tree-sitter-python`)
 - **JavaScript** (`tree-sitter-javascript`)
-- **TypeScript** (`tree-sitter-typescript`)
+- **TypeScript & TSX** (`tree-sitter-typescript`)
 - **Go** (`tree-sitter-go`)
 - **Rust** (`tree-sitter-rust`)
 - **C** (`tree-sitter-c`)
 - **C++** (`tree-sitter-cpp`)
 - **Java** (`tree-sitter-java`)
 
-## How It Works
-
-The AST MCP Server connects with Claude Desktop through the Model Context Protocol (MCP):
-
-1. **Initialization**: Claude Desktop starts the server using `uv run` with the appropriate working directory
-2. **Language Loading**: The server loads tree-sitter language modules for parsing various programming languages
-3. **MCP Registration**: It registers tools and resources with the MCP protocol
-4. **Analysis**: Claude can access these tools to analyze code you share or local files. Tools are designed to be robust: they can intelligently read from local `filename` paths if the provided code is a placeholder.
-5. **Caching**: Results are cached locally for improved performance
-
-All tool execution happens locally on your machine, with results returned to Claude for interpretation and assistance.
-
-## Configuration Files
-
-- **`pyproject.toml`**: Project metadata, dependencies, and tool configuration
-- **`claude_desktop_config.json`**: Example Claude Desktop configuration
-- **`dev_server.sh`**: Development server script
-- **`.gitignore`**: Git ignore rules
-
 ## Directory Structure
 
-```
+```text
 ast-mcp-server/
-├── ast_mcp_server/          # Main package
+├── ast_mcp_server/
 │   ├── __init__.py
-│   ├── tools.py             # Core AST/ASG tools
-│   ├── enhanced_tools.py    # Enhanced analysis features
-│   ├── resources.py         # MCP resource handlers
-│   └── parsers/             # Tree-sitter parser cache
-├── examples/                # Usage examples
-├── tests/                   # Test suite
-├── server.py                # Main server entry point
-├── build_parsers.py         # Parser setup script
-├── pyproject.toml           # Project configuration
-└── README.md               # This file
+│   ├── server.py               # MCP server entry point & analyze_source_file/analyze_project
+│   ├── tools.py                # Core AST/ASG parsing and structure analysis
+│   ├── enhanced_tools.py       # Incremental parsing, enhanced ASG, diffing
+│   ├── transformation_tools.py # ast-grep search and transformation tools
+│   ├── path_guard.py           # Allow-list, credential blocking, symlink-safe writes
+│   ├── output_manager.py       # Report and summary persistence
+│   ├── resources.py            # Cached MCP resource handlers
+│   ├── neo4j_client.py         # Neo4j persistence client (optional extra)
+│   ├── neo4j_tools.py          # Neo4j MCP tools & read-only Cypher guard
+│   ├── vector_store.py         # ChromaDB vector store (optional extra)
+│   ├── uss_core.py             # Universal Semantic Structure data model
+│   ├── uss_tools.py            # USS query/search tool helpers
+│   ├── uss_agent.py            # OpenRouter-backed USS query agent
+│   ├── uss_agent_tools.py      # USS agent MCP tool wrappers
+│   ├── server_llm.py           # OpenRouter LLM helper for summaries
+│   ├── embeddings.py           # OpenRouter embedding client
+│   ├── build_parsers.py        # Parser setup/verification script
+│   └── cli.py                  # Typer CLI interface
+├── examples/                   # Usage examples
+├── tests/                      # Test suite
+├── .github/workflows/ci.yml    # CI workflow (pytest, mypy, flake8)
+├── claude_desktop_config.json  # Example Claude Desktop config
+├── dev_server.sh               # Local MCP inspector script
+└── pyproject.toml              # Project metadata and dependencies
 ```
 
-## Troubleshooting
-
-### Parser Issues
-
-If you encounter parser-related errors:
+## Development
 
 ```bash
-# Rebuild parsers
-uv run build-parsers
+# Run in development mode with the MCP inspector
+./dev_server.sh
 
-# Check for missing language packages
-uv add tree-sitter-python tree-sitter-javascript
+# Run tests
+uv run --extra testing --extra all pytest -v
+
+# Type check and lint
+uv run --extra dev --extra all mypy ast_mcp_server/
+uv run --extra dev flake8 --ignore=E501,W503,E203 ast_mcp_server/ tests/test_path_guard.py tests/test_security_and_fixes.py tests/test_languages.py tests/test_tsl.py
 ```
-
-### Claude Desktop Connection Issues
-
-1. Verify the absolute path in your Claude Desktop configuration
-2. Ensure uv is in your system PATH
-3. Check Claude Desktop logs for error messages
-4. Restart Claude Desktop after configuration changes
-
-### Performance Issues
-
-- Use incremental parsing tools for large files
-- Enable caching for repeated analysis
-- Consider analyzing smaller code sections
-
-## Contributing
-
-1. Fork the repository
-2. Create a feature branch: `git checkout -b feature-name`
-3. Make your changes with proper tests
-4. Run the test suite: `uv run pytest`
-5. Submit a pull request
-
-### Development Guidelines
-
-- Follow PEP 8 style guidelines (enforced by black and flake8)
-- Add type hints to all public functions
-- Include docstrings for all modules, classes, and functions
-- Write tests for new functionality
-- Update documentation as needed
 
 ## License
 
 MIT License - see [LICENSE](LICENSE) file for details.
-
-## Changelog
-
-### v0.2.0
-- Added pyproject.toml configuration
-- Improved uv compatibility
-- Enhanced caching system
-- Added incremental parsing support
-- Expanded language support
-- Better error handling and logging
-
-### v0.1.0
-- Initial release
-- Basic AST/ASG parsing
-- Claude Desktop integration
-- Support for Python and JavaScript

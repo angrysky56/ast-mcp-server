@@ -370,3 +370,153 @@ def test_incremental_parse_with_old_code() -> None:
     )
     assert "error" not in new_res
     assert "tree_object" not in new_res
+
+
+# --- follow-up security & collision regression tests ------------------------
+
+
+def test_query_neo4j_graph_write_gating_is_server_side(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import inspect
+
+    from ast_mcp_server import neo4j_tools
+
+    # Client cannot pass read_only=False anymore
+    sig = inspect.signature(neo4j_tools.query_neo4j_graph)
+    assert "read_only" not in sig.parameters
+
+    calls: list[str] = []
+
+    class _FakeSession:
+        def __enter__(self) -> "_FakeSession":
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def execute_read(self, fn: Any) -> list[dict[str, Any]]:
+            calls.append("execute_read")
+            return fn(self)
+
+        def run(self, query: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+            calls.append("run")
+            return [{"ok": True, "query": query}]
+
+    class _FakeDriver:
+        def session(self, database: str) -> _FakeSession:
+            return _FakeSession()
+
+    class _FakeClient:
+        driver = _FakeDriver()
+        db = "neo4j"
+
+        def is_connected(self) -> bool:
+            return True
+
+    monkeypatch.setattr(neo4j_tools, "get_neo4j_client", lambda: _FakeClient())
+
+    # Default: mutating query is blocked
+    monkeypatch.delenv(neo4j_tools.ALLOW_NEO4J_WRITES_ENV, raising=False)
+    blocked = neo4j_tools.query_neo4j_graph("MATCH (n) DETACH DELETE n")
+    assert "error" in blocked
+    assert calls == []
+
+    # Default: read query runs inside execute_read
+    read_res = neo4j_tools.query_neo4j_graph("MATCH (n) RETURN n")
+    assert read_res["count"] == 1
+    assert calls == ["execute_read", "run"]
+
+    # Explicit server-side opt-in allows write query
+    calls.clear()
+    monkeypatch.setenv(neo4j_tools.ALLOW_NEO4J_WRITES_ENV, "true")
+    write_res = neo4j_tools.query_neo4j_graph("CREATE (n:Test {id: 1}) RETURN n")
+    assert write_res["count"] == 1
+    assert calls == ["run"]
+
+
+def test_server_resource_handlers_refuse_symlinks(tmp_path: Path) -> None:
+    secret_json = tmp_path / "secret.json"
+    secret_json.write_text('{"secret": "do-not-leak"}', encoding="utf-8")
+
+    diff_hash = "deadbeef01"
+    asg_hash = "deadbeef02"
+    diff_link = Path(resources.get_cache_path(diff_hash, "diff"))
+    asg_link = Path(resources.get_cache_path(asg_hash, "enhanced_asg"))
+    for p in (diff_link, asg_link):
+        if p.exists() or p.is_symlink():
+            p.unlink()
+    try:
+        diff_link.symlink_to(secret_json)
+        asg_link.symlink_to(secret_json)
+
+        diff_res = server.diff_resource(diff_hash)
+        asg_res = server.enhanced_asg_resource(asg_hash)
+
+        assert "error" in diff_res
+        assert "do-not-leak" not in str(diff_res)
+        assert "error" in asg_res
+        assert "do-not-leak" not in str(asg_res)
+    finally:
+        for p in (diff_link, asg_link):
+            if p.exists() or p.is_symlink():
+                p.unlink()
+
+
+def test_duplicate_basenames_do_not_collide(
+    sandbox: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pkg_a = sandbox["allowed"] / "pkg_a"
+    pkg_b = sandbox["allowed"] / "pkg_b"
+    pkg_a.mkdir()
+    pkg_b.mkdir()
+    file_a = pkg_a / "__init__.py"
+    file_b = pkg_b / "__init__.py"
+    file_a.write_text("def from_pkg_a():\n    return 'a'\n", encoding="utf-8")
+    file_b.write_text("def from_pkg_b():\n    return 'b'\n", encoding="utf-8")
+
+    out = sandbox["allowed"] / "reports"
+    res_a = server.analyze_source_file(
+        project_name="demo",
+        filename=str(file_a),
+        include_summary=False,
+        output_folder=str(out),
+    )
+    res_b = server.analyze_source_file(
+        project_name="demo",
+        filename=str(file_b),
+        include_summary=False,
+        output_folder=str(out),
+    )
+    assert res_a["status"] == "success"
+    assert res_b["status"] == "success"
+    assert res_a["output_folder"] != res_b["output_folder"]
+
+    funcs_a = (Path(res_a["output_folder"]) / "functions.json").read_text(
+        encoding="utf-8"
+    )
+    funcs_b = (Path(res_b["output_folder"]) / "functions.json").read_text(
+        encoding="utf-8"
+    )
+    assert "from_pkg_a" in funcs_a
+    assert "from_pkg_b" in funcs_b
+
+    # Also verify analyze_project preserves both files in distinct folders
+    proj_out = sandbox["allowed"] / "proj_reports"
+    proj_out.mkdir()
+    monkeypatch.setattr(
+        server.get_output_manager(), "create_analysis_folder", lambda name: proj_out
+    )
+    proj_res = server.analyze_project(
+        project_path=str(sandbox["allowed"]),
+        project_name="demo",
+        sync_to_db=False,
+        include_summary=False,
+    )
+    assert proj_res["processed_files"] >= 2
+    all_funcs = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in Path(proj_res["output_folder"]).rglob("functions.json")
+    )
+    assert "from_pkg_a" in all_funcs
+    assert "from_pkg_b" in all_funcs

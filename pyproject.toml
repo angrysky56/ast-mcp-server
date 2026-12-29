@@ -8,15 +8,17 @@ version = "0.2.0"
 description = "An MCP server that provides code structure and semantic analysis capabilities through Abstract Syntax Trees (AST) and Abstract Semantic Graphs (ASG)"
 readme = "README.md"
 license = { file = "LICENSE" }
-authors = [{ name = "Your Name", email = "your.email@example.com" }]
-maintainers = [{ name = "Your Name", email = "your.email@example.com" }]
+authors = [
+  { name = "Tyler Blaine Hall", email = "113643118+angrysky56@users.noreply.github.com" }
+]
+maintainers = [
+  { name = "Tyler Blaine Hall", email = "113643118+angrysky56@users.noreply.github.com" }
+]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
   "License :: OSI Approved :: MIT License",
   "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.10",
-  "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Topic :: Software Development :: Code Generators",
@@ -46,14 +48,15 @@ dependencies = [
   "ast-grep-py>=0.40.1",
   "typer>=0.20.0",
   "rich>=14.2.0",
-  "chromadb>=0.4.0",
   "httpx>=0.25.0",
   "python-dotenv>=1.0.0",
-  "neo4j==6.0.3",
   "ast-grep-cli>=0.40.1",
 ]
 
 [project.optional-dependencies]
+neo4j = ["neo4j>=6.0.0,<7.0.0"]
+uss = ["chromadb>=0.4.0"]
+all = ["neo4j>=6.0.0,<7.0.0", "chromadb>=0.4.0"]
 dev = [
   "pytest>=7.0.0",
   "pytest-cov>=4.0.0",
@@ -128,7 +131,7 @@ namespace_packages = true
 explicit_package_bases = true
 
 [[tool.mypy.overrides]]
-module = ["tree_sitter.*", "mcp.*"]
+module = ["tree_sitter.*", "mcp.*", "chromadb", "chromadb.*", "neo4j", "neo4j.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

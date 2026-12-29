@@ -49,12 +49,15 @@ def _is_safe_cache_file(cache_path: str) -> bool:
     return Path(cache_path).resolve().parent == Path(CACHE_DIR).resolve()
 
 
-def _read_cache_json(cache_path: str) -> Optional[Dict[str, Any]]:
+def read_cache_json(cache_path: str) -> Optional[Dict[str, Any]]:
     """Read JSON from a verified cache path, returning None if absent or unsafe."""
     if not _is_safe_cache_file(cache_path) or not os.path.exists(cache_path):
         return None
     with open(cache_path, "r", encoding="utf-8") as f:
         return cast(Dict[str, Any], json.load(f))
+
+
+_read_cache_json = read_cache_json
 
 
 def get_code_hash(code: str) -> str:
@@ -84,7 +87,7 @@ def get_cached_resource(code: str, resource_type: str) -> Optional[Dict[str, Any
     cache_path = get_cache_path(code_hash, resource_type)
 
     try:
-        return _read_cache_json(cache_path)
+        return read_cache_json(cache_path)
     except Exception as e:
         print(f"Error reading cached resource: {e}", file=sys.stderr)
         return None
@@ -110,7 +113,7 @@ def register_resources(mcp_server: Any) -> None:
         cache_path = get_cache_path(code_hash, "ast")
 
         try:
-            cached = _read_cache_json(cache_path)
+            cached = read_cache_json(cache_path)
             if cached is not None:
                 return cached
         except Exception as e:
@@ -135,7 +138,7 @@ def register_resources(mcp_server: Any) -> None:
         cache_path = get_cache_path(code_hash, "asg")
 
         try:
-            cached = _read_cache_json(cache_path)
+            cached = read_cache_json(cache_path)
             if cached is not None:
                 return cached
         except Exception as e:
@@ -160,7 +163,7 @@ def register_resources(mcp_server: Any) -> None:
         cache_path = get_cache_path(code_hash, "analysis")
 
         try:
-            cached = _read_cache_json(cache_path)
+            cached = read_cache_json(cache_path)
             if cached is not None:
                 return cached
         except Exception as e:
@@ -185,7 +188,7 @@ def register_resources(mcp_server: Any) -> None:
         cache_path = get_cache_path(code_hash, "ast")
 
         try:
-            ast_data = _read_cache_json(cache_path)
+            ast_data = read_cache_json(cache_path)
             if ast_data is None:
                 return {"error": "AST not found. Please use parse_to_ast tool first."}
 

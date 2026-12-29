@@ -23,10 +23,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `code_hash` and `resource_type` in cache file paths.
 - Read-only Cypher validation and read transactions enforced by default in
   `query_neo4j_graph` and always for LLM-generated queries in `USSAgent`.
+- Moved Neo4j write opt-in strictly to the server-side
+  `AST_MCP_ALLOW_NEO4J_WRITES` environment variable (removed client-controlled
+  `read_only` flag from `query_neo4j_graph`).
+- Routed `diff_resource` and `enhanced_asg_resource` in `server.py` through
+  `resources.read_cache_json` for consistent symlink checks.
 - Prevented CLI flag injection in `ast-grep` invocations by using
   `ast-grep run --option=value -- <file>` and unique temp files.
 
 ### Fixed
+- Prevented per-file report folder collisions (e.g., `pkg_a/__init__.py` vs
+  `pkg_b/__init__.py`) by appending a short parent-path hash when a source
+  filename includes parent directories.
 - Fixed `analyze_source_file` reading `analysis_data.get("structure")` (always
   `None`) so LLM summary prompts now include detected functions and classes.
 - Caught `httpx.HTTPError` and `OSError` in `analyze_source_file` so LLM
@@ -45,6 +53,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `dev_server.sh` path.
 - Resolved all mypy errors and converted legacy script tests so `pytest`
   collects and passes cleanly.
+- Moved `neo4j` and `chromadb` into optional extras (`neo4j`, `uss`, `all`),
+  added `.github/workflows/ci.yml`, updated `README.md`, `.env.example`, and
+  `claude_desktop_config.json`, and removed tracked clutter files (`error.log`,
+  `tests/output_upgrade.txt`, `archive/server_enhanced.py.bak`).
 
 ## [0.2.0] - 2025-06-06
 

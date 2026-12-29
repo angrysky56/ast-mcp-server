@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.12", "3.13"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        run: uv sync --extra dev --extra testing --extra all
+
+      - name: Verify tree-sitter parsers
+        run: uv run build-parsers
+
+      - name: Run pytest
+        run: uv run pytest -v
+
+      - name: Run mypy
+        run: uv run mypy ast_mcp_server/
+
+      - name: Run flake8
+        run: >-
+          uv run flake8 --ignore=E501,W503,E203
+          ast_mcp_server/
+          tests/test_path_guard.py
+          tests/test_security_and_fixes.py
+          tests/test_languages.py
+          tests/test_tsl.py

@@ -5,6 +5,7 @@ This module provides tools for syncing code analysis results (AST, ASG, Metrics)
 to a Neo4j graph database.
 """
 
+import os
 import re
 from typing import Any, Dict, Optional
 
@@ -14,6 +15,18 @@ from ast_mcp_server.tools import (
     create_asg_from_ast,
     parse_code_to_ast,
 )
+
+ALLOW_NEO4J_WRITES_ENV = "AST_MCP_ALLOW_NEO4J_WRITES"
+
+
+def neo4j_writes_allowed() -> bool:
+    """Return True only when the server operator explicitly enables Neo4j writes."""
+    return os.environ.get(ALLOW_NEO4J_WRITES_ENV, "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+
 
 # Strip comments and string literals before checking for write/admin Cypher clauses.
 _CYPHER_COMMENTS_AND_STRINGS_RE = re.compile(
@@ -95,13 +108,14 @@ def sync_file_to_graph(
 def query_neo4j_graph(
     query: str,
     parameters: Optional[Dict[str, Any]] = None,
-    read_only: bool = True,
 ) -> Dict[str, Any]:
     """Execute Cypher query on code graph. Returns {records, count}.
 
-    By default ``read_only=True`` enforces read-only Cypher validation and runs
-    the query inside a Neo4j read transaction.
+    Queries are strictly read-only (validated and run in a Neo4j read
+    transaction) unless the server operator sets
+    ``AST_MCP_ALLOW_NEO4J_WRITES=true``.
     """
+    read_only = not neo4j_writes_allowed()
     if read_only:
         try:
             validate_read_only_cypher(query)
